@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <MSBuildAllProjects Condition="'$(MSBuildVersion)' == '' Or '$(MSBuildVersion)' &lt; '16.0'">$(MSBuildAllProjects);$(MSBuildThisFileFullPath)</MSBuildAllProjects>
+    <HasSharedItems>true</HasSharedItems>
+    <SharedGUID>a7d3c1e4-2f5b-4c6d-8e9f-1a2b3c4d5e6f</SharedGUID>
+  </PropertyGroup>
+  <PropertyGroup Label="Configuration">
+    <Import_RootNamespace>KKMotionBricks.Core</Import_RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)AssemblyInfo.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)KKMotionBricksPlugin.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MainThread.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MotionException.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Panel.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)StudioAccess.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Motion\Inbetween.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Motion\MotionRig.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Motion\MotionService.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Motion\MotiongenClient.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Motion\Retargeter.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Motion\Thinner.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Motion\TimelineAccess.cs" />
+  </ItemGroup>
+</Project>

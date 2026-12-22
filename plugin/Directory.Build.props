@@ -1,0 +1,28 @@
+<Project>
+    <PropertyGroup>
+        <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+        <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+        <Deterministic>true</Deterministic>
+        <DebugType>embedded</DebugType>
+        <!-- The embedded debug data names every source file: keep this machine's folders (and so the Windows user name) out of the DLL. -->
+        <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))=/_/</PathMap>
+        <!-- Source Link would write the same folder, and the address of the repository, into the debug data. -->
+        <EnableSourceLink>false</EnableSourceLink>
+        <LangVersion>7.3</LangVersion>
+        <GameType>$([System.Text.RegularExpressions.Regex]::Match($(MSBuildProjectName), '^[^\.]*'))</GameType>
+        <OutputPath>$(MSBuildThisFileDirectory)bin</OutputPath>
+        <EnableNETAnalyzers>true</EnableNETAnalyzers>
+        <AnalysisLevel>latest</AnalysisLevel>
+        <AnalysisMode>Default</AnalysisMode>
+    </PropertyGroup>
+    <!-- Never copy game / BepInEx reference assemblies next to the plugin DLL. -->
+    <Target Name="SkipAllRefs" AfterTargets="ResolveReferences">
+        <ItemGroup>
+            <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" />
+        </ItemGroup>
+    </Target>
+    <!-- MotionBricks' SOMA skeleton, which the retargeter works on. The KK rig is read from the game at run time. -->
+    <ItemGroup>
+        <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\data\somaskel30.json" LogicalName="KKMotionBricks.Motion.somaskel30.json" />
+    </ItemGroup>
+</Project>

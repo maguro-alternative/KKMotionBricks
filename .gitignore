@@ -1,0 +1,31 @@
+# Build outputs
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+
+# Tooling caches
+.vs/
+.vscode/*
+!.vscode/settings.json
+*.user
+*.suo
+__pycache__/
+*.pyc
+.venv/
+
+# Models and Python environments never live in the repo
+*.onnx
+*.usd
+
+# Written by the Kimodo bridge when it runs (logs, text encodings saved from Llama 3)
+server/bridge/kimodo/work/
+
+# Local scratch
+scratch/
+tmp/
+.claude/*
+!.claude/settings.json
+
+# Release archives made by tools/package.ps1
+dist/
