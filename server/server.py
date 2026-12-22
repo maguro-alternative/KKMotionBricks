@@ -23,6 +23,7 @@ measured on a Ryzen 5 3600 / RTX 3060, a 30-frame gap takes 0.27 s on cpu and 0.
     POST /kimodo     {"prompt": "A person ...", "num_frames": 2-300, "keys": [pose + {"frame": n}], "seed": -1,
                       "steps": 100, "cfg_weight": [2, 2], "post_processing": true}
     POST /cancel     stop the generation that is running, if any (its request then fails with "cancelled")
+    POST /shutdown   stop this server and its model workers (the panel's "stop the server" button)
 
 Kimodo (optional, server\\install.cmd -Kimodo) makes motion from an English prompt, through the keys given. It is
 a second worker (bridge/kimodo/tools/kimodo_gen.py, started through bridge/kimodo_serve.py) with its own Python 3.10 and PyTorch; requests and
@@ -67,7 +68,7 @@ CLOSE_WAIT = 5.0  # seconds to wait for the client to close after a large answer
 START_TIMEOUT = 600  # cuda: the first start on a GPU builds the TensorRT engine (minutes)
 TEXT_ATTEMPTS = 3  # a new prompt: how often to ask when llama-server's answer does not arrive whole
 TEXT_DROPPED = ("ConnectionResetError", "ConnectionAbortedError", "IncompleteRead", "RemoteDisconnected")
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 
 
 class Worker:
@@ -401,6 +402,19 @@ def make_handler(worker, kimodo, dump=""):
                 except ValueError:
                     pass
                 return self._send(200, {"cancelled": kimodo.cancel() or worker.cancel()})
+            if path == "/shutdown":
+                # Not for web pages: a browser sends Origin with a cross-site POST, the plugin never does.
+                try:
+                    self.rfile.read(min(int(self.headers.get("Content-Length", "0")), 1024))
+                except ValueError:
+                    pass
+                if self.headers.get("Origin"):
+                    return self._send(403, {"error": "not allowed from a web page"})
+                kimodo.cancel() or worker.cancel()  # a running generation would hold main() in the workers' shutdown
+                self._send(200, {"stopping": True})
+                # serve_forever() returns, and main() then stops the workers; from another thread, as
+                # shutdown() waits for the loop this handler's own request came through
+                return threading.Thread(target=self.server.shutdown, daemon=True).start()
             if path not in ("/generate", "/kimodo"):
                 return self._send(404, {"error": "not found"})
             target, check = (worker, validate) if path == "/generate" else (kimodo, validate_kimodo)

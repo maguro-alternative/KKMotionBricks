@@ -86,6 +86,12 @@ namespace KKMotionBricks.Motion
             Send("POST", "/cancel", "{}", StatusTimeoutMs, false);
         }
 
+        /// <summary>Tell the server to stop itself and its model workers.</summary>
+        public static void ShutdownServer()
+        {
+            Send("POST", "/shutdown", "{}", StatusTimeoutMs, false);
+        }
+
         /// <summary>The connection broke while the answer was being received.</summary>
         private class DroppedException : MotionException
         {
@@ -150,7 +156,7 @@ namespace KKMotionBricks.Motion
                     throw new DroppedException(ex.Status.ToString());
                 var res = ex.Response as HttpWebResponse;
                 if (res == null)
-                    throw new MotionServerDownException("中割りサーバー(" + url + ")が応答しません(" + ex.Status + ")。KKMotionBricks の server\\start.cmd で起動してください");
+                    throw new MotionServerDownException("中割りサーバーが起動していません(" + url + "、" + ex.Status + ")。パネルの「サーバーを起動する」を押すか、server\\start.cmdを実行して起動してください");
                 string message = null, code = null;
                 try
                 {
@@ -163,7 +169,7 @@ namespace KKMotionBricks.Motion
                 }
                 catch { }
                 if (code == "prompt_not_cached")
-                    throw new MotionException("この英文は使えません。英文を読み取るLlama3を入れていないので、「サンプルから選ぶ」の文を使ってください");
+                    throw new MotionException("この英文は使えません。英文を読み取るLlama3を入れていないので、「パターンから選ぶ」で選んでください");
                 throw new MotionException("中割りサーバーのエラー: " + (message ?? "HTTP " + (int)res.StatusCode));
             }
             catch (IOException ex) // the body stopped halfway

@@ -29,6 +29,8 @@ namespace KKMotionBricks
         // nothing answered at the address (as opposed to a server that answered with a problem)
         private bool _serverDown;
         private float _startAllowedAt;
+        // the message line holds the note written when the server was started from the panel
+        private bool _startNoteShown;
         private string _serverText = "確認中…";
 
         // options
@@ -36,9 +38,12 @@ namespace KKMotionBricks
         private bool _wristLerp = true;
 
         // Kimodo (motion from an English prompt): what the server says about it, and its sample prompts
-        private static readonly string[] ModeNames = { "キーの間を埋める", "英文から作る(Kimodo)" };
+        private static readonly string[] ModeNames = { "キーの間を埋める", "パターンから作る(Kimodo)" };
         private static readonly string[] KimodoNames = { "キーの間を作る", "続きを足す" };
         private bool _kimodoInstalled, _kimodoFreeText;
+        // With both ways installed, the panel asks which one to use before it shows that way's controls.
+        // Asked once per Studio session; the choice itself is the saved Mode setting.
+        private bool _modeChosen;
         // add motion after the playback cursor instead of filling a range, and for how long
         private bool _extend;
         private float _extendSeconds = 3f;
@@ -65,6 +70,7 @@ namespace KKMotionBricks
             public bool WristLerp;
             public int Thin;
             public volatile bool Canceled;
+            public float StartedAt;   // Time.unscaledTime, for the seconds shown on the button
         }
 
         // ---------------------------------------------------------------- per frame
@@ -131,10 +137,10 @@ namespace KKMotionBricks
                         if (s["backend"] != null) text += "(" + (string)s["backend"] + ")";
                     }
                 }
-                catch (MotionServerDownException ex)
+                catch (MotionServerDownException)
                 {
                     down = true;
-                    text = ex.Message;
+                    text = "起動していません";
                 }
                 catch (Exception ex)
                 {
@@ -147,6 +153,13 @@ namespace KKMotionBricks
                     _serverDown = down;
                     _serverText = text;
                     _serverBusy = false;
+                    // The "started" note has done its job once the server answers, and would mislead if the
+                    // server is found down again later (not while the one just started is still coming up).
+                    if (_startNoteShown && (ok || Time.unscaledTime >= _startAllowedAt))
+                    {
+                        _startNoteShown = false;
+                        _message = "";
+                    }
                     _kimodoInstalled = kimodo;
                     _kimodoFreeText = freeText;
                     if (samples != null) _samples = samples;
@@ -221,13 +234,38 @@ namespace KKMotionBricks
                 if (code <= 32) throw new MotionException("サーバーを起動できませんでした(ShellExecute " + code + "): " + path);
                 _startAllowedAt = Time.unscaledTime + 15f;   // not twice while the first one is coming up
                 _nextServer = Time.unscaledTime + 2f;
-                Say("サーバーを起動しました(別のウィンドウで動きます。止めるときはそのウィンドウを閉じてください)\n接続できないままのときは、start.cmdを自分で実行して表示を確かめてください", false);
+                Say("サーバーを起動しました(別のウィンドウで動きます)\n接続できないままのときは、start.cmdを自分で実行して表示を確かめてください", false);
+                _startNoteShown = true;   // after Say, which clears it
             }
             catch (Exception ex) { Fail(ex); }
         }
 
+        private bool _stopping;
+
+        /// <summary>Ask the server to stop itself (and its model workers); its console window closes with it.</summary>
+        private void StopServer()
+        {
+            _stopping = true;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                Exception error = null;
+                try { MotiongenClient.ShutdownServer(); }
+                catch (MotionServerDownException) { }   // already gone
+                catch (Exception ex) { error = ex; }
+                MainThread.Enqueue(() =>
+                {
+                    _stopping = false;
+                    _startAllowedAt = Time.unscaledTime + 3f;   // the port is still closing
+                    _nextServer = Time.unscaledTime + 1f;
+                    if (error != null) Fail(error);
+                    else Say("サーバーを止めました", false);
+                });
+            });
+        }
+
         private void Say(string message, bool error)
         {
+            _startNoteShown = false;
             _message = message;
             _messageIsError = error;
         }
@@ -243,7 +281,7 @@ namespace KKMotionBricks
             try
             {
                 float t = MotionService.Key(_state.Char);
-                Say(t.ToString("0.###") + " 秒に今のポーズをキーとして打ちました", false);
+                Say(t.ToString("0.###") + " 秒に今のポーズをTimelineに登録しました", false);
             }
             catch (Exception ex) { Fail(ex); }
             RefreshState();
@@ -266,6 +304,7 @@ namespace KKMotionBricks
                 Fail(ex);
                 return;
             }
+            run.StartedAt = Time.unscaledTime;
             _run = run;
             Say("生成中…(サーバーの初回はモデルの読み込みで時間がかかります)", false);
             var job = run.Job;
@@ -290,11 +329,13 @@ namespace KKMotionBricks
                 if (run.Canceled) throw new MotionCanceledException();
                 if (error != null) throw error;
                 var r = MotionService.Commit(run.Job, results, run.WristLerp, run.Thin);
-                string text = r.From.ToString("0.###") + "〜" + r.To.ToString("0.###") + " 秒" + (r.Gaps > 1 ? "の " + r.Gaps + " 区間" : "") + "に " + r.GeneratedFrames + " フレーム生成しました"
-                    + (run.Kimodo ? "(英文から)" : "")
-                    + (r.FreeEnd ? "" : (run.Kimodo ? "\n" : "") + "(キーとのずれ: 腰 " + (r.EndHips * 100f).ToString("0.#") + " cm、関節 " + r.EndAngle.ToString("0.#") + "°)");
+                string text = r.From.ToString("0.###") + "〜" + r.To.ToString("0.###") + " 秒" + (r.Gaps > 1 ? "の " + r.Gaps + " 区間" : "") + "に " + r.GeneratedFrames + " フレーム生成しました";
+                // How far the motion ends from the key it was to arrive at. Normally nothing, so it is only said
+                // when there is something to say.
+                if (!r.FreeEnd && (r.EndHips * 100f >= 0.5f || r.EndAngle >= 0.5f))
+                    text += "\n注意: 最後のキーとずれがあります(腰" + (r.EndHips * 100f).ToString("0.#") + "cm、関節" + r.EndAngle.ToString("0.#") + "°)";
                 if (r.Thin != null)
-                    text += "\nキーを間引きました: " + r.Thin.Before + " 個 → " + r.Thin.After + " 個(手足と頭のずれは最大 " + (r.Thin.WorldMax * 1000f).ToString("0.#") + " mm)";
+                    text += "\nキーを間引きました: " + r.Thin.Before + " 個 → " + r.Thin.After + " 個";
                 if (r.SkippedGaps > 0) text += "\n長さが合わない " + r.SkippedGaps + " 区間は、そのままにしました";
                 if (r.RemovedKeys > 0) text += "\n範囲の中にあった古いキー " + r.RemovedKeys + " 個を置き換えました";
                 foreach (string w in r.Warnings) text += "\n注意: " + w;
@@ -372,21 +413,17 @@ namespace KKMotionBricks
         private void DrawPrompt()
         {
             string prompt = KKMotionBricksPlugin.Prompt.Value ?? "";
-            GUILayout.Label(_extend ? "英文(この動きを足します):" : "英文(この動きで、キーのポーズを通ります):");
-            if (_kimodoFreeText)
-            {
-                string typed = GUILayout.TextField(prompt, 300);
-                if (typed != prompt) KKMotionBricksPlugin.Prompt.Value = typed;
-                // no half-width space: IMGUI wraps there ("Llama" / "3)" ended up on two lines)
-                GUILayout.Label("自由に書けます。初めての英文は、読み取りに十数秒～数分かかり、その間だけメモリを約8GB使います");
-            }
-            else
-            {
-                Label(prompt, new Color(0.7f, 0.9f, 1f));
-            }
+            // The pattern in use, by the name it has in the list; a typed prompt has none.
+            string chosen = null;
+            if (_samples != null)
+                foreach (var group in _samples)
+                    foreach (var item in group.Items)
+                        if (chosen == null && item[1] == prompt) chosen = item[0].Length > 0 ? item[0] : item[1];
+            GUILayout.Label("動きのパターンを選んでください");
+            Label("今のパターン:" + (chosen ?? (_kimodoFreeText ? "(下の英文)" : prompt)), new Color(0.7f, 0.9f, 1f));
             if (_samples != null && _samples.Count > 0)
             {
-                if (GUILayout.Button(_samplesOpen ? "サンプルを閉じる ▲" : "サンプルから選ぶ ▼")) _samplesOpen = !_samplesOpen;
+                if (GUILayout.Button(_samplesOpen ? "パターンを閉じる ▲" : "パターンから選ぶ ▼")) _samplesOpen = !_samplesOpen;
                 if (_samplesOpen)
                 {
                     _samplesScroll = GUILayout.BeginScrollView(_samplesScroll, GUILayout.Height(220f));
@@ -403,17 +440,31 @@ namespace KKMotionBricks
                     GUILayout.EndScrollView();
                 }
             }
+            if (_kimodoFreeText)   // only with the Llama 3 text encoder: any English sentence works as a pattern
+            {
+                GUILayout.Label("英文で動きを書くこともできます");
+                string typed = GUILayout.TextField(prompt, 300);
+                if (typed != prompt) KKMotionBricksPlugin.Prompt.Value = typed;
+                // no half-width space: IMGUI wraps there ("Llama" / "3)" ended up on two lines)
+                GUILayout.Label("初めての英文は反映に時間がかかります。またメモリは8GBほど余裕を持たせておくことをお勧めします");
+            }
 
             DrawSeed();
             float text = Inbetween.KimodoWeight(KKMotionBricksPlugin.PromptWeight.Value), keys = Inbetween.KimodoWeight(KKMotionBricksPlugin.KeyWeight.Value);
-            string now = "英文の効き " + text.ToString("0.0") + "、キーの効き " + keys.ToString("0.0");
+            string now = "パターンの効き " + text.ToString("0.0") + "、キーの効き " + keys.ToString("0.0");
             if (GUILayout.Button(now + (_weightsOpen ? " ▲" : " ▼"))) _weightsOpen = !_weightsOpen;
             if (!_weightsOpen) return;
-            float newText = WeightSlider("英文", text), newKeys = WeightSlider("キー", keys);
+            // what the two numbers do (Kimodo's two guidance weights), before the sliders that set them
+            GUILayout.Label("パターンの効き:大きいほど、パターンの動きを強く出します");
+            // two labels: as one, the line broke just before the full stop
+            GUILayout.Label("キーの効き:大きいほど、キーの間もキーのポーズに近づけます");
+            GUILayout.Label("小さいほど、キーの間の動きをパターンに任せます");
+            GUILayout.Label("どちらも0.5～10で、2.0がモデルの標準です");
+            float newText = WeightSlider("パターン", text), newKeys = WeightSlider("キー", keys);
             if (GUILayout.Button("推奨(2.0と2.0)に戻す")) newText = newKeys = Inbetween.KimodoWeightDefault;
             if (newText != text) KKMotionBricksPlugin.PromptWeight.Value = newText;
             if (newKeys != keys) KKMotionBricksPlugin.KeyWeight.Value = newKeys;
-            GUILayout.Label("英文の動きが弱いときは、キーの効きを下げます(英文の効きを上げるより確実です)。キーのポーズは、どの値でも通ります");
+            GUILayout.Label("パターンの動きが弱いときは、キーの効きを下げてください(パターンの効きを上げるより確実です)。キーのポーズは、どの値でも通ります");
         }
 
         /// <summary>
@@ -435,7 +486,7 @@ namespace KKMotionBricks
         private static float WeightSlider(string name, float value)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(name + ": " + value.ToString("0.0"), GUILayout.Width(90f));
+            GUILayout.Label(name + ": " + value.ToString("0.0"), GUILayout.Width(110f));
             value = Inbetween.KimodoWeight(GUILayout.HorizontalSlider(value, Inbetween.KimodoWeightMin, Inbetween.KimodoWeightMax));
             GUILayout.EndHorizontal();
             return value;
@@ -455,21 +506,62 @@ namespace KKMotionBricks
             var s = _state;
             bool busy = _run != null;
 
-            Label("サーバー: " + _serverText, !_serverChecked ? Color.white : _serverOk ? good : bad);
+            // The panel opens up in steps: the server first, then which way to generate, then that way's controls.
+            // Step 1: the server. Nothing else is offered until it answers (a running generation keeps its controls).
             if (_serverChecked && _serverDown)
             {
+                Label("中割りサーバーが起動していません", bad);
                 if (StartCommand().Length == 0)
                 {
-                    GUILayout.Label("設定 Server/StartCommand に server\\start.cmd の場所を書いておくと、ここから起動できます");
+                    GUILayout.Label("server\\start.cmdを実行して起動してください(設定Server/StartCommandにその場所を書いておくと、ここから起動できます)");
                 }
                 else
                 {
+                    GUILayout.Label("下の「サーバーを起動する」を押すか、server\\start.cmdを実行して起動してください");
                     GUI.enabled = Time.unscaledTime >= _startAllowedAt;
-                    if (GUILayout.Button("サーバーを起動する")) StartServer();
+                    if (GUILayout.Button("サーバーを起動する", GUILayout.Height(30f))) StartServer();
                     GUI.enabled = true;
                 }
             }
+            else
+            {
+                GUILayout.BeginHorizontal();
+                Label("サーバー: " + _serverText, !_serverChecked ? Color.white : _serverOk ? good : bad);
+                // offered whenever a server answers, also one that was started by hand; not during a generation
+                if (_serverChecked && !_serverDown)
+                {
+                    GUI.enabled = !busy && !_stopping;
+                    if (GUILayout.Button("サーバーを止める", GUILayout.ExpandWidth(false))) StopServer();
+                    GUI.enabled = true;
+                }
+                GUILayout.EndHorizontal();
+            }
+            if (!(_serverChecked && _serverOk) && !busy)
+            {
+                DrawFooter(bad);
+                return;
+            }
 
+            // Step 2: which way. Asked only when there is a choice; afterwards the same two stay on top as a switch.
+            if (_kimodoInstalled && !_modeChosen && !busy)
+            {
+                GUILayout.Space(4f);
+                GUILayout.Label("どちらで動きを作りますか?");
+                if (GUILayout.Button(ModeNames[0], GUILayout.Height(30f))) ChooseMode(0);
+                GUILayout.Label("ポーズのキーを2つ以上打って、その間の動きを作ります");
+                if (GUILayout.Button(ModeNames[1], GUILayout.Height(30f))) ChooseMode(1);
+                GUILayout.Label("動きのパターンを選んで作ります。キーの間を作るか、再生位置の続きを足します");
+                DrawFooter(bad);
+                return;
+            }
+            if (_kimodoInstalled)
+            {
+                int mode = KKMotionBricksPlugin.Mode.Value == 1 ? 1 : 0;
+                int chosen = GUILayout.Toolbar(mode, ModeNames);
+                if (chosen != mode) KKMotionBricksPlugin.Mode.Value = chosen;
+            }
+
+            // Step 3: the chosen way's controls.
             string blocker = null; // why "generate" is unavailable
             if (_stateError != null) Label(_stateError, bad);
             else if (s.TimelineProblem != null) Label("Timeline: " + s.TimelineProblem, bad);
@@ -494,7 +586,7 @@ namespace KKMotionBricks
                             + (s.RangeFromSelection ? "選択したキー " + (s.Gaps + 1) + " 個を通る" : "再生位置の前後のキー") + ")";
                         Label(range, s.CanKimodo ? good : bad);
                         if (!s.CanKimodo)
-                            Label(blocker = "英文から作れるのは1回に約" + (Inbetween.KimodoMaxFrames / Inbetween.Fps) + "秒、キー" + (Inbetween.KimodoMaxKeys - 2 * Inbetween.KimodoContext) + "個までです", bad);
+                            Label(blocker = "パターンから作れるのは1回に約" + (Inbetween.KimodoMaxFrames / Inbetween.Fps) + "秒、キー" + (Inbetween.KimodoMaxKeys - 2 * Inbetween.KimodoContext) + "個までです", bad);
                     }
                     else if (s.HasRange)
                     {
@@ -518,12 +610,6 @@ namespace KKMotionBricks
             bool ready = _stateError == null && s.TimelineProblem == null && s.Char != null;
 
             GUILayout.Space(4f);
-            if (_kimodoInstalled)
-            {
-                int mode = KKMotionBricksPlugin.Mode.Value == 1 ? 1 : 0;
-                int chosen = GUILayout.Toolbar(mode, ModeNames);
-                if (chosen != mode) KKMotionBricksPlugin.Mode.Value = chosen;
-            }
             if (KimodoMode)
             {
                 _extend = GUILayout.Toolbar(_extend ? 1 : 0, KimodoNames) == 1;
@@ -542,29 +628,54 @@ namespace KKMotionBricks
                 _passThrough = GUILayout.Toggle(_passThrough, " 後ろにキーがあれば、止まらずに動きをつなげる");
                 _wristLerp = GUILayout.Toggle(_wristLerp, " 手首は 2 つのキーの間をなめらかに補間する");
             }
-            GUILayout.Label("生成したキーの間引き(後から手で直しやすくする):");
+            GUILayout.Label("生成したキーの間引き:");
             int thin = Thinner.ClampLevel(KKMotionBricksPlugin.ThinLevel.Value);
             int picked = GUILayout.Toolbar(thin, Thinner.LevelNames);
             if (picked != thin) KKMotionBricksPlugin.ThinLevel.Value = picked;
 
             GUILayout.Space(4f);
             GUI.enabled = ready && !busy && s.BodyFk;
-            if (GUILayout.Button("今のポーズを再生位置にキーとして打つ")) KeyNow();
+            if (GUILayout.Button("今のポーズをTimelineに登録する")) KeyNow();
 
             GUILayout.BeginHorizontal();
             bool extending = KimodoMode && _extend;
             GUI.enabled = ready && !busy && (extending ? s.BodyFk : blocker == null && s.HasRange && (KimodoMode ? s.CanKimodo : s.CanGenerate));
-            if (GUILayout.Button("生成", GUILayout.Height(30f))) Generate();
+            if (!busy)
+            {
+                if (GUILayout.Button("生成", GUILayout.Height(30f))) Generate();
+            }
+            else
+            {
+                // While a generation runs, the button's place says so, with the seconds so far: the message line
+                // further down is easy to miss. Drawn as a label in the button's style, not as a disabled button,
+                // which would grey the text out. No half-width spaces, which IMGUI would wrap at.
+                string running = _run.Canceled ? "中断しています…"
+                    : "生成中…" + Mathf.FloorToInt(Time.unscaledTime - _run.StartedAt) + "秒";
+                var content = GUI.contentColor;
+                GUI.enabled = true;
+                GUI.contentColor = new Color(1f, 0.9f, 0.4f);
+                GUILayout.Label(running, GUI.skin.button, GUILayout.Height(30f));
+                GUI.contentColor = content;
+            }
             GUI.enabled = busy && !_run.Canceled;
             if (GUILayout.Button("中断", GUILayout.Height(30f), GUILayout.Width(80f))) Cancel();
             GUI.enabled = !busy && s.UndoWhat != null;
             if (GUILayout.Button("取り消し", GUILayout.Height(30f), GUILayout.Width(80f))) UndoLast();
             GUI.enabled = true;
             GUILayout.EndHorizontal();
-            if (s.UndoWhat != null) GUILayout.Label("取り消しで戻る操作: " + s.UndoWhat);
+            DrawFooter(bad);
+        }
 
+        private void ChooseMode(int mode)
+        {
+            KKMotionBricksPlugin.Mode.Value = mode;
+            _modeChosen = true;
+        }
+
+        /// <summary>The last lines of every step: the latest message, the close button, and dragging by the window.</summary>
+        private void DrawFooter(Color bad)
+        {
             if (_message.Length > 0) Label(_message, _messageIsError ? bad : Color.white);
-
             GUILayout.Space(2f);
             if (GUILayout.Button("閉じる(" + KKMotionBricksPlugin.ToggleKey.Value + ")")) Visible = false;
             GUI.DragWindow();

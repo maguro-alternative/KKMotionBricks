@@ -16,7 +16,7 @@ namespace KKMotionBricks
     {
         public const string GUID = "KKMotionBricks";
         public const string PluginName = "KKMotionBricks";
-        public const string Version = "0.6.0";
+        public const string Version = "0.7.4";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<string> ServerUrl;

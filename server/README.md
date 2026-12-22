@@ -93,9 +93,9 @@ server\start.cmd
 
 モデルを動かすプロセスは最初の生成のときに起動し、5 分使わなければ自動で終了してメモリを返します。サーバー本体は常駐しても約 30MB です。記録は MotionBricks のフォルダの隣の `kkmotionbricks-worker.log` に残ります。
 
-## Kimodo(英文から動きを作る、任意)
+## Kimodo(パターンから動きを作る、任意)
 
-NVIDIA の [Kimodo](https://github.com/nv-tlabs/kimodo) を入れると、パネルで「英文から作る」を選べるようになります。英文に沿った動きを、選んだキーのポーズを通るように作ります。入れなくても、キーの間を埋める機能はそのまま使えます。
+NVIDIA の [Kimodo](https://github.com/nv-tlabs/kimodo) を入れると、パネルで「パターンから作る」を選べるようになります。英文に沿った動きを、選んだキーのポーズを通るように作ります。入れなくても、キーの間を埋める機能はそのまま使えます。
 
 ```powershell
 server\install.cmd -Kimodo
@@ -138,7 +138,7 @@ server\install.cmd -Kimodo -Llama
 
 | ファイル | 役割 |
 |---|---|
-| `server.py` | HTTP の口(標準ライブラリのみ)。`GET /status`、`POST /generate`、`GET /samples`、`POST /kimodo`、`POST /cancel` |
+| `server.py` | HTTP の口(標準ライブラリのみ)。`GET /status`、`POST /generate`、`GET /samples`、`POST /kimodo`、`POST /cancel`、`POST /shutdown` |
 | `start.cmd` | MotionBricks の Python で `server.py` を起動する |
 | `install.cmd`、`install.ps1` | MotionBricks、モデル、Python 環境を導入する。`-Kimodo` で Kimodo も、`-Llama` で自由な英文も |
 | `bridge/mb_gen.py` | MotionBricks を呼ぶ橋渡し。MMD-AINakawari から無改変で取り込み(MIT-0) |

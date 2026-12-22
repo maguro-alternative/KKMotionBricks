@@ -485,7 +485,7 @@ namespace KKMotionBricks.Motion
         public static MotionJob PrepareKimodo(OCIChar c, string prompt)
         {
             prompt = (prompt ?? "").Trim();
-            if (prompt.Length == 0) throw new MotionException("英文がありません。「サンプルから選ぶ」で選んでください");
+            if (prompt.Length == 0) throw new MotionException("パターンが選ばれていません。「パターンから選ぶ」で選んでください");
             var ch = new Chara(c);
             RequireBodyFk(ch);
             var range = RangeFor(ch, ch.KeyTimes());
@@ -495,9 +495,9 @@ namespace KKMotionBricks.Motion
             if (range.Times.Count > Inbetween.KimodoMaxKeys - 2 * Inbetween.KimodoContext)
                 throw new MotionException("選んだキーが多すぎます(" + range.Times.Count + " 個)。" + (Inbetween.KimodoMaxKeys - 2 * Inbetween.KimodoContext) + " 個までにしてください");
             if (Inbetween.KimodoFrames(from, to, range.HasLater) > Inbetween.KimodoMaxFrames)
-                throw new MotionException("範囲が長すぎます(" + Inbetween.FrameCount(from, to) + " フレーム)。英文から作れるのは 1 回に約 " + (Inbetween.KimodoMaxFrames / Inbetween.Fps) + " 秒までです");
+                throw new MotionException("範囲が長すぎます(" + Inbetween.FrameCount(from, to) + " フレーム)。パターンから作れるのは 1 回に約 " + (Inbetween.KimodoMaxFrames / Inbetween.Fps) + " 秒までです");
             var rt = new Retargeter(ch.Rig, ch.Root.changeAmount.scale.y);
-            var job = new MotionJob { Ch = ch, Rt = rt, From = from, To = to, What = "英文から生成" };
+            var job = new MotionJob { Ch = ch, Rt = rt, From = from, To = to, What = "パターンから生成" };
             job.Plans.Add(Inbetween.BuildKimodoRequest(rt, ch.Frame, range.Times.ToArray(), prompt, range.HasLater));
             return job;
         }
@@ -509,7 +509,7 @@ namespace KKMotionBricks.Motion
         public static MotionJob PrepareKimodoExtend(OCIChar c, string prompt, float seconds)
         {
             prompt = (prompt ?? "").Trim();
-            if (prompt.Length == 0) throw new MotionException("英文がありません。「サンプルから選ぶ」で選んでください");
+            if (prompt.Length == 0) throw new MotionException("パターンが選ばれていません。「パターンから選ぶ」で選んでください");
             var ch = new Chara(c);
             RequireBodyFk(ch);
             float from = Round(TimelineAccess.PlaybackTime);
